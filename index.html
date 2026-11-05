@@ -1,0 +1,479 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Folios a CHIP Bogotá</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/proj4js/2.9.0/proj4.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<style>
+  :root{
+    --bg:#f4f5f7; --panel:#ffffff; --text:#1d2330; --muted:#667085; --line:#d9dde3;
+    --accent:#0b6e4f; --accent2:#e8f3ef; --warn:#b54708; --err:#b42318; --sel:#f79009;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--text);font-size:14px}
+  header{padding:14px 16px;background:var(--panel);border-bottom:1px solid var(--line)}
+  header h1{margin:0;font-size:18px}
+  header p{margin:4px 0 0;color:var(--muted);font-size:13px}
+  .wrap{display:grid;grid-template-columns:340px 1fr;gap:12px;padding:12px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px}
+  textarea{width:100%;height:220px;font-family:ui-monospace,Consolas,monospace;font-size:13px;padding:8px;border:1px solid var(--line);border-radius:8px;resize:vertical}
+  label{font-size:13px;color:var(--muted)}
+  .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px}
+  button{border:1px solid var(--accent);background:var(--accent);color:#fff;border-radius:8px;padding:8px 12px;font-size:13px;cursor:pointer}
+  button.sec{background:#fff;color:var(--accent)}
+  button:disabled{opacity:.45;cursor:not-allowed}
+  select{padding:6px;border-radius:6px;border:1px solid var(--line)}
+  .barra{height:10px;background:#eceef1;border-radius:6px;overflow:hidden;margin-top:10px}
+  .barra div{height:100%;width:0;background:var(--accent);transition:width .3s}
+  .cont{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:10px;text-align:center}
+  .cont div{background:var(--bg);border-radius:8px;padding:6px 2px}
+  .cont b{display:block;font-size:17px}
+  .cont span{font-size:11px;color:var(--muted)}
+  #msg{margin-top:8px;font-size:12px;color:var(--muted);min-height:16px}
+  #mapa{height:560px;border-radius:10px;border:1px solid var(--line)}
+  .tabla{padding:0 12px 12px}
+  .tabla .card{overflow:auto;max-height:520px;padding:0}
+  table{border-collapse:collapse;width:100%;font-size:12.5px}
+  th,td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
+  th{position:sticky;top:0;background:#f9fafb;z-index:1}
+  tbody tr{cursor:pointer}
+  tbody tr:hover{background:var(--accent2)}
+  .ok{color:var(--accent);font-weight:600}
+  .sin{color:var(--warn);font-weight:600}
+  .error{color:var(--err);font-weight:600}
+  .pend{color:var(--muted)}
+  .pop{max-height:240px;overflow:auto;font-size:12px}
+  .pop table{font-size:11.5px}
+  .pop td,.pop th{padding:3px 4px}
+  small.nota{display:block;color:var(--muted);margin-top:10px;line-height:1.4}
+  @media (max-width:860px){ .wrap{grid-template-columns:1fr} #mapa{height:420px} }
+</style>
+</head>
+<body>
+<header>
+  <h1>Folios de matrícula → CHIP → lote</h1>
+  <p>Consulta SINUPOT (SDP) y Catastro Distrital (IDECA) para predios urbanos de Bogotá.</p>
+</header>
+
+<div class="wrap">
+  <div class="card">
+    <label for="entrada">Pega los folios (uno por línea, también separados por coma o punto y coma). Formatos válidos: 50N-20628702 o 050N20628702.</label>
+    <textarea id="entrada" placeholder="50N-20628702&#10;50C-983360&#10;50S-40119861"></textarea>
+    <div class="row">
+      <label for="conc">Consultas simultáneas</label>
+      <select id="conc"><option>1</option><option>2</option><option selected>3</option><option>4</option></select>
+    </div>
+    <div class="row">
+      <button id="btnIniciar">Consultar</button>
+      <button id="btnCancelar" class="sec" disabled>Detener</button>
+      <button id="btnReintentar" class="sec" disabled>Reintentar fallidos</button>
+    </div>
+    <div class="barra"><div id="barra"></div></div>
+    <div class="cont">
+      <div><b id="cTot">0</b><span>folios</span></div>
+      <div><b id="cOk">0</b><span>encontrados</span></div>
+      <div><b id="cSin">0</b><span>sin resultado</span></div>
+      <div><b id="cErr">0</b><span>con error</span></div>
+    </div>
+    <div id="msg"></div>
+    <div class="row">
+      <button id="btnExcel" class="sec" disabled>Descargar Excel</button>
+      <button id="btnGeo" class="sec" disabled>Descargar GeoJSON</button>
+    </div>
+    <small class="nota">Cada folio se consulta en SINUPOT (tarda unos segundos) y luego en Catastro por CHIP. Los folios en PH que caen en el mismo lote se dibujan como un solo polígono. El Excel trae una fila por folio (hoja "Folios") y una por lote (hoja "Lotes").</small>
+  </div>
+  <div id="mapa"></div>
+</div>
+
+<div class="tabla">
+  <div class="card">
+    <table>
+      <thead><tr>
+        <th>#</th><th>Folio</th><th>Estado</th><th>CHIP</th><th>Dirección</th><th>Código lote</th>
+        <th>Barrio</th><th>Estrato</th><th>Á. terreno (m²)</th><th>Á. construida (m²)</th>
+        <th>Destino</th><th>Uso</th><th>PH</th><th>Observación</th>
+      </tr></thead>
+      <tbody id="cuerpo"></tbody>
+    </table>
+  </div>
+</div>
+
+<script>
+// ---------------- Configuración ----------------
+const SINU_GP = "https://sinu.sdp.gov.co/serverp/rest/services/Consultas/matricula/GPServer/Matricula%20Inmobiliaria";
+const CAT = "https://serviciosgis.catastrobogota.gov.co/arcgis/rest/services/catastro/lote/MapServer";
+// Plano cartesiano de Bogotá (MAGNA Ciudad Bogotá, como lo publica SINUPOT)
+proj4.defs("CARMAGBOG", "+proj=tmerc +lat_0=4.680486111 +lon_0=-74.14659167 +k=1 +x_0=92334.879 +y_0=109320.965 +a=6380687 +rf=298.257222101 +units=m +no_defs");
+
+// ---------------- Estado ----------------
+let registros = [];          // un registro por folio
+const lotes = {};            // un registro por lote
+const geomCache = {};        // promesas de geometría por lote
+let infoPredio = null, infoEstrato = null;
+let cancelar = false, corriendo = false;
+
+// ---------------- Mapa ----------------
+const mapa = L.map("mapa").setView([4.65, -74.1], 11);
+const osm = L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {maxZoom: 20, maxNativeZoom: 19, attribution: "© OpenStreetMap"}).addTo(mapa);
+const sat = L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", {maxZoom: 20, maxNativeZoom: 19, attribution: "Esri World Imagery"});
+L.control.layers({"Calles": osm, "Satélite": sat}).addTo(mapa);
+const grupo = L.featureGroup().addTo(mapa);
+const estiloBase = {color: "#0b6e4f", weight: 2, fillColor: "#12a679", fillOpacity: 0.35};
+const estiloSel = {color: "#f79009", weight: 3, fillColor: "#fdb022", fillOpacity: 0.5};
+let loteSel = null;
+
+// ---------------- Utilidades ----------------
+const $ = id => document.getElementById(id);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+function normalizarFolio(s) {
+  const t = String(s).trim().toUpperCase().replace(/\s+/g, "");
+  const m = t.match(/^0*(\d{1,3})([A-Z])-?0*(\d{1,8})$/);
+  if (!m) return null;
+  return m[1].padStart(3, "0") + m[2] + m[3].padStart(8, "0");
+}
+
+async function getJSON(url, intentos = 3, espera = 30000) {
+  let ultimo;
+  for (let i = 0; i < intentos; i++) {
+    try {
+      const ctrl = new AbortController();
+      const t = setTimeout(() => ctrl.abort(), espera);
+      const r = await fetch(url, {signal: ctrl.signal});
+      clearTimeout(t);
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      const d = await r.json();
+      if (d && d.error) throw new Error(d.error.message || "Error del servicio");
+      return d;
+    } catch (e) {
+      ultimo = e;
+      if (i < intentos - 1) await sleep(1200 * (i + 1));
+    }
+  }
+  throw ultimo;
+}
+
+// Lee los campos de una tabla de Catastro (alias, tipo y dominios de códigos)
+async function infoCapa(n) {
+  try {
+    const d = await getJSON(`${CAT}/${n}?f=json`);
+    const campos = {};
+    (d.fields || []).forEach(f => {
+      const dom = f.domain && f.domain.codedValues
+        ? Object.fromEntries(f.domain.codedValues.map(c => [String(c.code), c.name])) : null;
+      campos[f.name] = {alias: f.alias || f.name, type: f.type, dom};
+    });
+    return campos;
+  } catch (e) { return {}; }
+}
+
+function formatear(info, campo, valor) {
+  if (valor === null || valor === undefined || valor === "") return "";
+  const f = info && info[campo];
+  if (f) {
+    if (f.type === "esriFieldTypeDate") {
+      const d = new Date(valor);
+      return isNaN(d) ? valor : d.toISOString().slice(0, 10);
+    }
+    if (f.dom && f.dom[String(valor)] !== undefined) return `${valor} - ${f.dom[String(valor)]}`;
+  }
+  return valor;
+}
+
+// Anillos Esri -> GeoJSON (exterior en sentido horario, huecos antihorario)
+function esriAGeoJSON(anillos, transformar) {
+  const polis = [];
+  for (const r of anillos) {
+    const pts = r.map(p => transformar ? proj4("CARMAGBOG", "EPSG:4326", [p[0], p[1]]) : [p[0], p[1]]);
+    let a = 0;
+    for (let i = 0; i < r.length - 1; i++) a += (r[i + 1][0] - r[i][0]) * (r[i + 1][1] + r[i][1]);
+    if (a >= 0 || polis.length === 0) polis.push([pts]); else polis[polis.length - 1].push(pts);
+  }
+  return polis.length === 1 ? {type: "Polygon", coordinates: polis[0]} : {type: "MultiPolygon", coordinates: polis};
+}
+
+// ---------------- Consultas ----------------
+async function consultarSinupot(folio) {
+  const sub = await getJSON(`${SINU_GP}/submitJob?matricula=${encodeURIComponent(folio)}&f=json`);
+  const id = sub.jobId;
+  if (!id) throw new Error("SINUPOT no devolvió número de trabajo");
+  let estado = sub.jobStatus;
+  const t0 = Date.now();
+  const finales = ["esriJobSucceeded", "esriJobFailed", "esriJobCancelled", "esriJobTimedOut"];
+  while (!finales.includes(estado)) {
+    if (cancelar) throw new Error("Detenido");
+    if (Date.now() - t0 > 120000) throw new Error("SINUPOT tardó demasiado");
+    await sleep(1500);
+    estado = (await getJSON(`${SINU_GP}/jobs/${id}?f=json`)).jobStatus;
+  }
+  if (estado !== "esriJobSucceeded") throw new Error("SINUPOT: " + estado);
+  const res = await getJSON(`${SINU_GP}/jobs/${id}/results/feature_layer?f=json`);
+  const v = res.value || res;
+  return v.features || [];
+}
+
+async function consultaCatastro(n, where, extra = "") {
+  const url = `${CAT}/${n}/query?where=${encodeURIComponent(where)}&outFields=*&returnGeometry=false&f=json${extra}`;
+  const d = await getJSON(url);
+  return (d.features || []).map(f => f.attributes);
+}
+
+async function geometriaLote(lote, sinuGeom, barmanpre) {
+  if (barmanpre) {
+    try {
+      const url = `${CAT}/0/query?where=${encodeURIComponent(`LOTCODIGO='${barmanpre}'`)}&outFields=LOTCODIGO&returnGeometry=true&outSR=4326&f=geojson`;
+      const d = await getJSON(url);
+      if (d.features && d.features.length && d.features[0].geometry) {
+        return {geom: d.features[0].geometry, fuente: "Catastro"};
+      }
+    } catch (e) { /* se usa la de SINUPOT */ }
+  }
+  if (sinuGeom && sinuGeom.rings) return {geom: esriAGeoJSON(sinuGeom.rings, true), fuente: "SINUPOT"};
+  return null;
+}
+
+function campoEstrato(attrs) {
+  if (!attrs) return "";
+  const nombres = Object.keys(attrs);
+  const n = nombres.find(k => /estrato/i.test(k) && !/(lote|chip|id)/i.test(k))
+    || nombres.find(k => infoEstrato && infoEstrato[k] && /estrato/i.test(infoEstrato[k].alias) && !/identificador/i.test(infoEstrato[k].alias));
+  return n ? formatear(infoEstrato, n, attrs[n]) : "";
+}
+
+async function procesarFolio(r) {
+  r.estado = "Consultando"; r.obs = ""; pintarFila(r);
+  try {
+    const feats = await consultarSinupot(r.folio);
+    if (!feats.length) { r.estado = "Sin resultado"; r.obs = "SINUPOT no encontró la matrícula"; return; }
+    if (feats.length > 1) r.obs = `SINUPOT devolvió ${feats.length} registros; se usa el primero`;
+    r.sinu = feats[0].attributes;
+    const sinuGeom = feats[0].geometry;
+    const chip = (r.sinu.CHIP || "").trim();
+
+    if (chip) {
+      try {
+        const p = await consultaCatastro(3, `PRECHIP='${chip}'`);
+        r.pred = p[0] || null;
+        if (!r.pred) r.obs = (r.obs ? r.obs + "; " : "") + "Catastro no devolvió el predio";
+      } catch (e) { r.obs = (r.obs ? r.obs + "; " : "") + "Catastro: " + e.message; }
+      try {
+        let est = await consultaCatastro(1, `ESOCHIP='${chip}'`).catch(() => []);
+        if (!est.length && r.pred && r.pred.BARMANPRE) est = await consultaCatastro(1, `ESOCLOTE='${r.pred.BARMANPRE}'`).catch(() => []);
+        r.est = est[0] || null;
+      } catch (e) { /* estrato opcional */ }
+    }
+
+    const clave = r.sinu.CODIGO_LOTE || (r.pred && r.pred.BARMANPRE) || chip || r.folio;
+    r.lote = clave;
+    if (!lotes[clave]) lotes[clave] = {clave, folios: [], capa: null, fuente: "", centro: null, areaSinu: r.sinu.SHAPE_Area, barmanpre: r.pred ? r.pred.BARMANPRE : ""};
+    lotes[clave].folios.push(r);
+    if (!geomCache[clave]) geomCache[clave] = geometriaLote(clave, sinuGeom, r.pred ? r.pred.BARMANPRE : "");
+    const g = await geomCache[clave];
+    if (g) dibujarLote(lotes[clave], g);
+    else r.obs = (r.obs ? r.obs + "; " : "") + "Sin geometría";
+    r.estado = "Encontrado";
+  } catch (e) {
+    if (e.message === "Detenido") { r.estado = "Pendiente"; return; }
+    r.estado = "Error"; r.obs = e.message || String(e);
+  } finally {
+    pintarFila(r); contadores();
+  }
+}
+
+// ---------------- Mapa: lotes ----------------
+function dibujarLote(l, g) {
+  if (!l.capa) {
+    l.fuente = g.fuente;
+    l.capa = L.geoJSON({type: "Feature", geometry: g.geom, properties: {}}, {style: estiloBase});
+    l.capa.on("click", () => seleccionarLote(l.clave));
+    l.capa.addTo(grupo);
+    const c = l.capa.getBounds().getCenter();
+    l.centro = [c.lat, c.lng];
+    if (!corriendo || Object.keys(lotes).length <= 1) mapa.fitBounds(grupo.getBounds(), {maxZoom: 18, padding: [20, 20]});
+  }
+  l.capa.bindPopup(() => popupLote(l), {maxWidth: 420});
+}
+
+function popupLote(l) {
+  const p = (l.folios.find(f => f.pred) || {}).pred || {};
+  const filas = l.folios.map(f => `<tr><td>${esc(f.original)}</td><td>${esc(f.sinu?.CHIP)}</td><td>${esc(f.sinu?.DIREC)}</td></tr>`).join("");
+  return `<div class="pop"><b>Lote ${esc(l.clave)}</b><br>
+    Barrio: ${esc(p.PRENBARRIO || "")}<br>
+    Área del lote (SINUPOT): ${l.areaSinu ? Number(l.areaSinu).toFixed(2) + " m²" : "—"}<br>
+    Folios en el lote: ${l.folios.length} · Geometría: ${esc(l.fuente)}
+    <table><tr><th>Folio</th><th>CHIP</th><th>Dirección</th></tr>${filas}</table></div>`;
+}
+
+function seleccionarLote(clave) {
+  if (loteSel && lotes[loteSel] && lotes[loteSel].capa) lotes[loteSel].capa.setStyle(estiloBase);
+  const l = lotes[clave];
+  if (!l || !l.capa) return;
+  loteSel = clave;
+  l.capa.setStyle(estiloSel);
+  l.capa.bringToFront();
+  mapa.fitBounds(l.capa.getBounds(), {maxZoom: 19, padding: [40, 40]});
+  l.capa.openPopup();
+}
+
+// ---------------- Tabla y contadores ----------------
+function celdas(r) {
+  const p = r.pred || {};
+  const clase = {Encontrado: "ok", "Sin resultado": "sin", Error: "error"}[r.estado] || "pend";
+  return `<td>${r.n}</td><td>${esc(r.original)}</td><td class="${clase}">${esc(r.estado)}</td>
+    <td>${esc(r.sinu?.CHIP)}</td><td>${esc(r.sinu?.DIREC)}</td><td>${esc(r.sinu?.CODIGO_LOTE)}</td>
+    <td>${esc(p.PRENBARRIO)}</td><td>${esc(campoEstrato(r.est))}</td>
+    <td>${esc(p.PREATERRE)}</td><td>${esc(p.PREACONST)}</td>
+    <td>${esc(formatear(infoPredio, "PRECDESTIN", p.PRECDESTIN))}</td>
+    <td>${esc(formatear(infoPredio, "PRECUSO", p.PRECUSO))}</td>
+    <td>${esc(formatear(infoPredio, "PRECLASE", p.PRECLASE))}</td><td>${esc(r.obs)}</td>`;
+}
+
+function construirTabla() {
+  $("cuerpo").innerHTML = registros.map(r => `<tr id="fila${r.n}">${celdas(r)}</tr>`).join("");
+  registros.forEach(r => {
+    $("fila" + r.n).addEventListener("click", () => { if (r.lote) seleccionarLote(r.lote); });
+  });
+}
+
+function pintarFila(r) {
+  const tr = $("fila" + r.n);
+  if (tr) tr.innerHTML = celdas(r);
+}
+
+function contadores() {
+  const t = registros.length;
+  const ok = registros.filter(r => r.estado === "Encontrado").length;
+  const sin = registros.filter(r => r.estado === "Sin resultado").length;
+  const err = registros.filter(r => r.estado === "Error" || r.estado === "Formato no válido").length;
+  $("cTot").textContent = t; $("cOk").textContent = ok; $("cSin").textContent = sin; $("cErr").textContent = err;
+  const hechos = ok + sin + err;
+  $("barra").style.width = t ? (100 * hechos / t) + "%" : "0";
+  $("btnExcel").disabled = !hechos;
+  $("btnGeo").disabled = !Object.values(lotes).some(l => l.capa);
+}
+
+// ---------------- Proceso ----------------
+async function correr(lista) {
+  if (!lista.length) return;
+  corriendo = true; cancelar = false;
+  $("btnIniciar").disabled = true; $("btnCancelar").disabled = false; $("btnReintentar").disabled = true;
+  if (!infoPredio) { $("msg").textContent = "Leyendo estructura de Catastro…"; infoPredio = await infoCapa(3); infoEstrato = await infoCapa(1); }
+  $("msg").textContent = `Consultando ${lista.length} folio(s)…`;
+  const conc = Number($("conc").value) || 3;
+  let i = 0;
+  const trabajadores = Array.from({length: Math.min(conc, lista.length)}, async () => {
+    while (i < lista.length && !cancelar) {
+      const r = lista[i++];
+      await procesarFolio(r);
+      await sleep(400);
+    }
+  });
+  await Promise.all(trabajadores);
+  corriendo = false;
+  $("btnIniciar").disabled = false; $("btnCancelar").disabled = true;
+  $("btnReintentar").disabled = !registros.some(r => r.estado === "Error" || r.estado === "Pendiente");
+  $("msg").textContent = cancelar ? "Consulta detenida." : "Consulta terminada.";
+  if (grupo.getLayers().length) mapa.fitBounds(grupo.getBounds(), {maxZoom: 18, padding: [20, 20]});
+  contadores();
+}
+
+$("btnIniciar").addEventListener("click", () => {
+  const piezas = $("entrada").value.split(/[\r\n,;\t]+/).map(s => s.trim()).filter(Boolean);
+  if (!piezas.length) { $("msg").textContent = "Pega al menos un folio."; return; }
+  // reiniciar
+  registros = []; grupo.clearLayers(); loteSel = null;
+  Object.keys(lotes).forEach(k => delete lotes[k]);
+  Object.keys(geomCache).forEach(k => delete geomCache[k]);
+  const vistos = new Set();
+  piezas.forEach(s => {
+    const f = normalizarFolio(s);
+    if (f && vistos.has(f)) return;
+    if (f) vistos.add(f);
+    registros.push({n: registros.length + 1, original: s, folio: f || "", estado: f ? "Pendiente" : "Formato no válido", obs: f ? "" : "No se reconoce el formato del folio"});
+  });
+  construirTabla(); contadores();
+  correr(registros.filter(r => r.estado === "Pendiente"));
+});
+
+$("btnCancelar").addEventListener("click", () => { cancelar = true; $("msg").textContent = "Deteniendo…"; });
+
+$("btnReintentar").addEventListener("click", () => {
+  const lista = registros.filter(r => r.estado === "Error" || r.estado === "Pendiente");
+  lista.forEach(r => { r.estado = "Pendiente"; r.obs = ""; pintarFila(r); });
+  correr(lista);
+});
+
+// ---------------- Exportar ----------------
+function filaExcel(r) {
+  const fila = {"N°": r.n, "Folio (pegado)": r.original, "Folio consultado": r.folio, "Estado": r.estado, "Observación": r.obs};
+  const s = r.sinu || {};
+  ["CHIP", "MATRICULA_INMOBILIARIA", "DIREC", "CEDULA_CATASTRAL", "CODIGO_LOTE", "PREDIO", "CUNU"].forEach(k => fila["SINUPOT " + k] = s[k] ?? "");
+  fila["SINUPOT Área lote (m2)"] = s.SHAPE_Area != null ? Number(Number(s.SHAPE_Area).toFixed(2)) : "";
+  const l = r.lote && lotes[r.lote];
+  fila["Latitud lote"] = l && l.centro ? Number(l.centro[0].toFixed(7)) : "";
+  fila["Longitud lote"] = l && l.centro ? Number(l.centro[1].toFixed(7)) : "";
+  fila["Estrato"] = campoEstrato(r.est);
+  const p = r.pred || {};
+  Object.keys(infoPredio || {}).forEach(k => {
+    if (k === "OBJECTID") return;
+    fila["Catastro " + (infoPredio[k].alias || k)] = formatear(infoPredio, k, p[k]);
+  });
+  if (!infoPredio || !Object.keys(infoPredio).length) Object.keys(p).forEach(k => fila["Catastro " + k] = p[k]);
+  const e = r.est || {};
+  Object.keys(e).forEach(k => { if (k !== "OBJECTID") fila["Estrato " + ((infoEstrato && infoEstrato[k] && infoEstrato[k].alias) || k)] = formatear(infoEstrato, k, e[k]); });
+  return fila;
+}
+
+function hoja(filas) {
+  const cab = [];
+  filas.forEach(f => Object.keys(f).forEach(k => { if (!cab.includes(k)) cab.push(k); }));
+  return XLSX.utils.json_to_sheet(filas, {header: cab});
+}
+
+$("btnExcel").addEventListener("click", () => {
+  const filasLotes = Object.values(lotes).map(l => {
+    const p = (l.folios.find(f => f.pred) || {}).pred || {};
+    return {
+      "Código lote": l.clave, "Código lote Catastro (BARMANPRE)": l.barmanpre || "",
+      "Barrio": p.PRENBARRIO || "", "N° folios": l.folios.length,
+      "Folios": l.folios.map(f => f.original).join(", "),
+      "CHIPs": l.folios.map(f => f.sinu?.CHIP || "").join(", "),
+      "Área lote SINUPOT (m2)": l.areaSinu != null ? Number(Number(l.areaSinu).toFixed(2)) : "",
+      "Suma área construida (m2)": Number(l.folios.reduce((a, f) => a + (Number(f.pred?.PREACONST) || 0), 0).toFixed(2)),
+      "Latitud": l.centro ? Number(l.centro[0].toFixed(7)) : "", "Longitud": l.centro ? Number(l.centro[1].toFixed(7)) : "",
+      "Fuente geometría": l.fuente
+    };
+  });
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, hoja(registros.map(filaExcel)), "Folios");
+  XLSX.utils.book_append_sheet(wb, hoja(filasLotes.length ? filasLotes : [{"Código lote": ""}]), "Lotes");
+  XLSX.writeFile(wb, `folios_chip_${new Date().toISOString().slice(0, 10)}.xlsx`);
+});
+
+$("btnGeo").addEventListener("click", () => {
+  const feats = Object.values(lotes).filter(l => l.capa).map(l => {
+    const gj = l.capa.toGeoJSON();
+    const geom = gj.type === "FeatureCollection" ? gj.features[0].geometry : gj.geometry;
+    const p = (l.folios.find(f => f.pred) || {}).pred || {};
+    return {type: "Feature", geometry: geom, properties: {
+      codigo_lote: l.clave, barmanpre: l.barmanpre || "", barrio: p.PRENBARRIO || "",
+      n_folios: l.folios.length, folios: l.folios.map(f => f.original).join(", "),
+      chips: l.folios.map(f => f.sinu?.CHIP || "").join(", "),
+      area_lote_m2: l.areaSinu != null ? Number(Number(l.areaSinu).toFixed(2)) : null, fuente: l.fuente
+    }};
+  });
+  const blob = new Blob([JSON.stringify({type: "FeatureCollection", features: feats})], {type: "application/geo+json"});
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `lotes_${new Date().toISOString().slice(0, 10)}.geojson`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+});
+</script>
+</body>
+</html>
