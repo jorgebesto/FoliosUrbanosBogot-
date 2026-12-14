@@ -4,9 +4,6 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Folios ↔ CHIP Bogotá</title>
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
-<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/proj4js/2.9.0/proj4.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <style>
   :root{
@@ -18,7 +15,7 @@
   header{padding:14px 16px;background:var(--panel);border-bottom:1px solid var(--line)}
   header h1{margin:0;font-size:18px}
   header p{margin:4px 0 0;color:var(--muted);font-size:13px}
-  .wrap{display:grid;grid-template-columns:340px 1fr;gap:12px;padding:12px}
+  .wrap{display:grid;grid-template-columns:minmax(0,520px);gap:12px;padding:12px}
   .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px}
   textarea{width:100%;height:220px;font-family:ui-monospace,Consolas,monospace;font-size:13px;padding:8px;border:1px solid var(--line);border-radius:8px;resize:vertical}
   label{font-size:13px;color:var(--muted)}
@@ -34,13 +31,11 @@
   .cont b{display:block;font-size:17px}
   .cont span{font-size:11px;color:var(--muted)}
   #msg{margin-top:8px;font-size:12px;color:var(--muted);min-height:16px}
-  #mapa{height:560px;border-radius:10px;border:1px solid var(--line)}
   .tabla{padding:0 12px 12px}
   .tabla .card{overflow:auto;max-height:520px;padding:0}
   table{border-collapse:collapse;width:100%;font-size:12.5px}
   th,td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
   th{position:sticky;top:0;background:#f9fafb;z-index:1}
-  tbody tr{cursor:pointer}
   tbody tr:hover{background:var(--accent2)}
   .ok{color:var(--accent);font-weight:600}
   .sin{color:var(--warn);font-weight:600}
@@ -50,12 +45,12 @@
   .pop table{font-size:11.5px}
   .pop td,.pop th{padding:3px 4px}
   small.nota{display:block;color:var(--muted);margin-top:10px;line-height:1.4}
-  @media (max-width:860px){ .wrap{grid-template-columns:1fr} #mapa{height:420px} }
+  @media (max-width:860px){ .wrap{grid-template-columns:1fr} }
 </style>
 </head>
 <body>
 <header>
-  <h1>Folios de matrícula ↔ CHIP → lote</h1>
+  <h1>Folios de matrícula ↔ CHIP</h1>
   <p>Consulta SINUPOT (SDP) y Catastro Distrital (IDECA) para predios urbanos de Bogotá.</p>
 </header>
 
@@ -89,11 +84,9 @@
     <div id="msg"></div>
     <div class="row">
       <button id="btnExcel" class="sec" disabled>Descargar Excel</button>
-      <button id="btnGeo" class="sec" disabled>Descargar GeoJSON</button>
     </div>
-    <small class="nota" id="nota">Cada folio se consulta en SINUPOT (tarda unos segundos) y luego en Catastro por CHIP. Los folios en PH que caen en el mismo lote se dibujan como un solo polígono. El Excel trae una fila por folio (hoja "Folios") y una por lote (hoja "Lotes").</small>
+    <small class="nota" id="nota">Cada folio se consulta en SINUPOT (tarda unos segundos) y luego en Catastro por CHIP. Los folios en PH que comparten lote se agrupan en la hoja "Lotes" del Excel. El Excel trae una fila por folio (hoja "Folios") y una por lote (hoja "Lotes").</small>
   </div>
-  <div id="mapa"></div>
 </div>
 
 <div class="tabla">
@@ -113,13 +106,10 @@
 // ---------------- Configuración ----------------
 const SINU_GP = "https://sinu.sdp.gov.co/serverp/rest/services/Consultas/matricula/GPServer/Matricula%20Inmobiliaria";
 const CAT = "https://serviciosgis.catastrobogota.gov.co/arcgis/rest/services/catastro/lote/MapServer";
-// Plano cartesiano de Bogotá (MAGNA Ciudad Bogotá, como lo publica SINUPOT)
-proj4.defs("CARMAGBOG", "+proj=tmerc +lat_0=4.680486111 +lon_0=-74.14659167 +k=1 +x_0=92334.879 +y_0=109320.965 +a=6380687 +rf=298.257222101 +units=m +no_defs");
 
 // ---------------- Estado ----------------
 let registros = [];          // un registro por folio
 const lotes = {};            // un registro por lote
-const geomCache = {};        // promesas de geometría por lote
 let infoPredio = null, infoEstrato = null;
 let cancelar = false, corriendo = false;
 let modo = "folio";          // "folio": folio → CHIP · "chip": CHIP → folio
@@ -128,24 +118,14 @@ const TEXTOS = {
   folio: {
     lbl: "Pega los folios (uno por línea, también separados por coma o punto y coma). Formatos válidos: 50N-20628702 o 050N20628702.",
     ph: "50N-20628702\n50C-983360\n50S-40119861", tot: "folios", vacio: "Pega al menos un folio.",
-    nota: "Cada folio se consulta en SINUPOT (tarda unos segundos) y luego en Catastro por CHIP. Los folios en PH que caen en el mismo lote se dibujan como un solo polígono. El Excel trae una fila por folio (hoja \"Folios\") y una por lote (hoja \"Lotes\")."
+    nota: "Cada folio se consulta en SINUPOT (tarda unos segundos) y luego en Catastro por CHIP. Los folios en PH que comparten lote se agrupan en la hoja \"Lotes\" del Excel. El Excel trae una fila por folio (hoja \"Folios\") y una por lote (hoja \"Lotes\")."
   },
   chip: {
     lbl: "Pega los CHIP (uno por línea, también separados por coma o punto y coma). Formato: AAA0123ABCD (11 caracteres).",
     ph: "AAA0123ABCD\nAAA0045XYZW", tot: "CHIP", vacio: "Pega al menos un CHIP.",
-    nota: "Cada CHIP se consulta en Catastro Distrital (tabla de predios), que trae el folio de matrícula, la dirección y el lote. Los CHIP que caen en el mismo lote se dibujan como un solo polígono. El Excel trae una fila por CHIP (hoja \"Predios\") y una por lote (hoja \"Lotes\")."
+    nota: "Cada CHIP se consulta en Catastro Distrital (tabla de predios), que trae la dirección, el lote y los datos del predio. El Excel trae una fila por CHIP (hoja \"Predios\") y una por lote (hoja \"Lotes\")."
   }
 };
-
-// ---------------- Mapa ----------------
-const mapa = L.map("mapa").setView([4.65, -74.1], 11);
-const osm = L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {maxZoom: 20, maxNativeZoom: 19, attribution: "© OpenStreetMap"}).addTo(mapa);
-const sat = L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", {maxZoom: 20, maxNativeZoom: 19, attribution: "Esri World Imagery"});
-L.control.layers({"Calles": osm, "Satélite": sat}).addTo(mapa);
-const grupo = L.featureGroup().addTo(mapa);
-const estiloBase = {color: "#0b6e4f", weight: 2, fillColor: "#12a679", fillOpacity: 0.35};
-const estiloSel = {color: "#f79009", weight: 3, fillColor: "#fdb022", fillOpacity: 0.5};
-let loteSel = null;
 
 // ---------------- Utilidades ----------------
 const $ = id => document.getElementById(id);
@@ -240,18 +220,6 @@ function formatear(info, campo, valor) {
   return valor;
 }
 
-// Anillos Esri -> GeoJSON (exterior en sentido horario, huecos antihorario)
-function esriAGeoJSON(anillos, transformar) {
-  const polis = [];
-  for (const r of anillos) {
-    const pts = r.map(p => transformar ? proj4("CARMAGBOG", "EPSG:4326", [p[0], p[1]]) : [p[0], p[1]]);
-    let a = 0;
-    for (let i = 0; i < r.length - 1; i++) a += (r[i + 1][0] - r[i][0]) * (r[i + 1][1] + r[i][1]);
-    if (a >= 0 || polis.length === 0) polis.push([pts]); else polis[polis.length - 1].push(pts);
-  }
-  return polis.length === 1 ? {type: "Polygon", coordinates: polis[0]} : {type: "MultiPolygon", coordinates: polis};
-}
-
 // ---------------- Consultas ----------------
 async function consultarSinupot(folio) {
   const sub = await getJSON(`${SINU_GP}/submitJob?matricula=${encodeURIComponent(folio)}&f=json`);
@@ -278,20 +246,6 @@ async function consultaCatastro(n, where, extra = "") {
   return (d.features || []).map(f => f.attributes);
 }
 
-async function geometriaLote(lote, sinuGeom, barmanpre) {
-  if (barmanpre) {
-    try {
-      const url = `${CAT}/0/query?where=${encodeURIComponent(`LOTCODIGO='${barmanpre}'`)}&outFields=LOTCODIGO&returnGeometry=true&outSR=4326&f=geojson`;
-      const d = await getJSON(url);
-      if (d.features && d.features.length && d.features[0].geometry) {
-        return {geom: d.features[0].geometry, fuente: "Catastro"};
-      }
-    } catch (e) { /* se usa la de SINUPOT */ }
-  }
-  if (sinuGeom && sinuGeom.rings) return {geom: esriAGeoJSON(sinuGeom.rings, true), fuente: "SINUPOT"};
-  return null;
-}
-
 function campoEstrato(attrs) {
   if (!attrs) return "";
   const nombres = Object.keys(attrs);
@@ -308,7 +262,6 @@ async function procesarFolio(r) {
     if (feats.length > 1) r.obs = `SINUPOT devolvió ${feats.length} registros; se usa el primero`;
     r.sinu = feats[0].attributes;
     r.folioRes = folioLegible(r.sinu.MATRICULA_INMOBILIARIA || r.folio);
-    const sinuGeom = feats[0].geometry;
     const chip = (r.sinu.CHIP || "").trim();
 
     if (chip) {
@@ -326,12 +279,8 @@ async function procesarFolio(r) {
 
     const clave = r.sinu.CODIGO_LOTE || (r.pred && r.pred.BARMANPRE) || chip || r.folio;
     r.lote = clave;
-    if (!lotes[clave]) lotes[clave] = {clave, folios: [], capa: null, fuente: "", centro: null, areaSinu: r.sinu.SHAPE_Area, barmanpre: r.pred ? r.pred.BARMANPRE : ""};
+    if (!lotes[clave]) lotes[clave] = {clave, folios: [], areaSinu: r.sinu.SHAPE_Area, barmanpre: r.pred ? r.pred.BARMANPRE : ""};
     lotes[clave].folios.push(r);
-    if (!geomCache[clave]) geomCache[clave] = geometriaLote(clave, sinuGeom, r.pred ? r.pred.BARMANPRE : "");
-    const g = await geomCache[clave];
-    if (g) dibujarLote(lotes[clave], g);
-    else r.obs = (r.obs ? r.obs + "; " : "") + "Sin geometría";
     r.estado = "Encontrado";
   } catch (e) {
     if (e.message === "Detenido") { r.estado = "Pendiente"; return; }
@@ -364,12 +313,8 @@ async function procesarChip(r) {
 
     const clave = r.pred.BARMANPRE || chip;
     r.lote = clave;
-    if (!lotes[clave]) lotes[clave] = {clave, folios: [], capa: null, fuente: "", centro: null, areaSinu: null, barmanpre: r.pred.BARMANPRE || ""};
+    if (!lotes[clave]) lotes[clave] = {clave, folios: [], areaSinu: null, barmanpre: r.pred.BARMANPRE || ""};
     lotes[clave].folios.push(r);
-    if (!geomCache[clave]) geomCache[clave] = geometriaLote(clave, null, r.pred.BARMANPRE || "");
-    const g = await geomCache[clave];
-    if (g) dibujarLote(lotes[clave], g);
-    else nota("Sin geometría");
     r.estado = "Encontrado";
   } catch (e) {
     if (e.message === "Detenido") { r.estado = "Pendiente"; return; }
@@ -377,41 +322,6 @@ async function procesarChip(r) {
   } finally {
     pintarFila(r); contadores();
   }
-}
-
-// ---------------- Mapa: lotes ----------------
-function dibujarLote(l, g) {
-  if (!l.capa) {
-    l.fuente = g.fuente;
-    l.capa = L.geoJSON({type: "Feature", geometry: g.geom, properties: {}}, {style: estiloBase});
-    l.capa.on("click", () => seleccionarLote(l.clave));
-    l.capa.addTo(grupo);
-    const c = l.capa.getBounds().getCenter();
-    l.centro = [c.lat, c.lng];
-    if (!corriendo || Object.keys(lotes).length <= 1) mapa.fitBounds(grupo.getBounds(), {maxZoom: 18, padding: [20, 20]});
-  }
-  l.capa.bindPopup(() => popupLote(l), {maxWidth: 420});
-}
-
-function popupLote(l) {
-  const p = (l.folios.find(f => f.pred) || {}).pred || {};
-  const filas = l.folios.map(f => `<tr><td>${esc(f.folioRes || f.original)}</td><td>${esc(f.sinu?.CHIP)}</td><td>${esc(f.sinu?.DIREC)}</td></tr>`).join("");
-  return `<div class="pop"><b>Lote ${esc(l.clave)}</b><br>
-    Barrio: ${esc(p.PRENBARRIO || "")}<br>
-    Área del lote (SINUPOT): ${l.areaSinu ? Number(l.areaSinu).toFixed(2) + " m²" : "—"}<br>
-    Predios en el lote: ${l.folios.length} · Geometría: ${esc(l.fuente)}
-    <table><tr><th>Folio</th><th>CHIP</th><th>Dirección</th></tr>${filas}</table></div>`;
-}
-
-function seleccionarLote(clave) {
-  if (loteSel && lotes[loteSel] && lotes[loteSel].capa) lotes[loteSel].capa.setStyle(estiloBase);
-  const l = lotes[clave];
-  if (!l || !l.capa) return;
-  loteSel = clave;
-  l.capa.setStyle(estiloSel);
-  l.capa.bringToFront();
-  mapa.fitBounds(l.capa.getBounds(), {maxZoom: 19, padding: [40, 40]});
-  l.capa.openPopup();
 }
 
 // ---------------- Tabla y contadores ----------------
@@ -429,9 +339,6 @@ function celdas(r) {
 
 function construirTabla() {
   $("cuerpo").innerHTML = registros.map(r => `<tr id="fila${r.n}">${celdas(r)}</tr>`).join("");
-  registros.forEach(r => {
-    $("fila" + r.n).addEventListener("click", () => { if (r.lote) seleccionarLote(r.lote); });
-  });
 }
 
 function pintarFila(r) {
@@ -448,7 +355,6 @@ function contadores() {
   const hechos = ok + sin + err;
   $("barra").style.width = t ? (100 * hechos / t) + "%" : "0";
   $("btnExcel").disabled = !hechos;
-  $("btnGeo").disabled = !Object.values(lotes).some(l => l.capa);
 }
 
 // ---------------- Proceso ----------------
@@ -472,7 +378,6 @@ async function correr(lista) {
   $("btnIniciar").disabled = false; $("btnCancelar").disabled = true;
   $("btnReintentar").disabled = !registros.some(r => r.estado === "Error" || r.estado === "Pendiente");
   $("msg").textContent = cancelar ? "Consulta detenida." : "Consulta terminada.";
-  if (grupo.getLayers().length) mapa.fitBounds(grupo.getBounds(), {maxZoom: 18, padding: [20, 20]});
   contadores();
 }
 
@@ -480,9 +385,8 @@ $("btnIniciar").addEventListener("click", () => {
   const piezas = $("entrada").value.split(/[\r\n,;\t]+/).map(s => s.trim()).filter(Boolean);
   if (!piezas.length) { $("msg").textContent = TEXTOS[modo].vacio; return; }
   // reiniciar
-  registros = []; grupo.clearLayers(); loteSel = null;
+  registros = [];
   Object.keys(lotes).forEach(k => delete lotes[k]);
-  Object.keys(geomCache).forEach(k => delete geomCache[k]);
   const vistos = new Set();
   const normalizar = modo === "chip" ? normalizarChip : normalizarFolio;
   const malo = modo === "chip" ? "No se reconoce el formato del CHIP" : "No se reconoce el formato del folio";
@@ -522,9 +426,6 @@ function filaExcel(r) {
     ["CHIP", "MATRICULA_INMOBILIARIA", "DIREC", "CEDULA_CATASTRAL", "CODIGO_LOTE", "PREDIO", "CUNU"].forEach(k => fila["SINUPOT " + k] = s[k] ?? "");
     fila["SINUPOT Área lote (m2)"] = s.SHAPE_Area != null ? Number(Number(s.SHAPE_Area).toFixed(2)) : "";
   }
-  const l = r.lote && lotes[r.lote];
-  fila["Latitud lote"] = l && l.centro ? Number(l.centro[0].toFixed(7)) : "";
-  fila["Longitud lote"] = l && l.centro ? Number(l.centro[1].toFixed(7)) : "";
   fila["Estrato"] = campoEstrato(r.est);
   const p = r.pred || {};
   Object.keys(infoPredio || {}).forEach(k => {
@@ -552,9 +453,7 @@ $("btnExcel").addEventListener("click", () => {
       "Folios": l.folios.map(f => f.folioRes || "").join(", "),
       "CHIPs": l.folios.map(f => f.sinu?.CHIP || "").join(", "),
       "Área lote SINUPOT (m2)": l.areaSinu != null ? Number(Number(l.areaSinu).toFixed(2)) : "",
-      "Suma área construida (m2)": Number(l.folios.reduce((a, f) => a + (Number(f.pred?.PREACONST) || 0), 0).toFixed(2)),
-      "Latitud": l.centro ? Number(l.centro[0].toFixed(7)) : "", "Longitud": l.centro ? Number(l.centro[1].toFixed(7)) : "",
-      "Fuente geometría": l.fuente
+      "Suma área construida (m2)": Number(l.folios.reduce((a, f) => a + (Number(f.pred?.PREACONST) || 0), 0).toFixed(2))
     };
   });
   const wb = XLSX.utils.book_new();
@@ -563,25 +462,6 @@ $("btnExcel").addEventListener("click", () => {
   XLSX.writeFile(wb, `${modo === "chip" ? "chip_folios" : "folios_chip"}_${new Date().toISOString().slice(0, 10)}.xlsx`);
 });
 
-$("btnGeo").addEventListener("click", () => {
-  const feats = Object.values(lotes).filter(l => l.capa).map(l => {
-    const gj = l.capa.toGeoJSON();
-    const geom = gj.type === "FeatureCollection" ? gj.features[0].geometry : gj.geometry;
-    const p = (l.folios.find(f => f.pred) || {}).pred || {};
-    return {type: "Feature", geometry: geom, properties: {
-      codigo_lote: l.clave, barmanpre: l.barmanpre || "", barrio: p.PRENBARRIO || "",
-      n_folios: l.folios.length, folios: l.folios.map(f => f.folioRes || "").join(", "),
-      chips: l.folios.map(f => f.sinu?.CHIP || "").join(", "),
-      area_lote_m2: l.areaSinu != null ? Number(Number(l.areaSinu).toFixed(2)) : null, fuente: l.fuente
-    }};
-  });
-  const blob = new Blob([JSON.stringify({type: "FeatureCollection", features: feats})], {type: "application/geo+json"});
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = `lotes_${new Date().toISOString().slice(0, 10)}.geojson`;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
-});
 </script>
 </body>
 </html>
